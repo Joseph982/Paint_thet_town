@@ -34,6 +34,13 @@ jobs:
           echo "Using Godot binary: $godot"
           "$godot" --headless --version
 
+      - name: Unpack project zip
+        run: |
+          if [ ! -f project.godot ] && [ -f CrimsonRiot-github.zip ]; then
+            echo "project.godot not in repo root, unpacking CrimsonRiot-github.zip"
+            unzip -qo CrimsonRiot-github.zip
+          fi
+
       - name: Check project layout
         run: |
           echo "Repo root contains:"
