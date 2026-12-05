@@ -31,6 +31,22 @@ jobs:
           godot=$(find "$RUNNER_TEMP/godot" -type f -name 'Godot_v*' | head -n 1)
           chmod +x "$godot"
           echo "GODOT=$godot" >> "$GITHUB_ENV"
+          echo "Using Godot binary: $godot"
+          "$godot" --headless --version
+
+      - name: Check project layout
+        run: |
+          echo "Repo root contains:"
+          ls -la
+          if [ ! -f project.godot ]; then
+            echo "::error::project.godot is not in the repo root. Upload the CONTENTS of the zip (not the zip itself, and not inside an extra folder) so project.godot sits next to .github/"
+            find . -name project.godot -not -path './.git/*' | head
+            exit 1
+          fi
+          grep -n "main_scene" project.godot || { echo "::error::project.godot has no run/main_scene line"; exit 1; }
+          main=$(sed -n 's/^run\/main_scene="res:\/\/\(.*\)"$/\1/p' project.godot)
+          test -f "$main" || { echo "::error::main scene '$main' is missing from the repo"; exit 1; }
+          echo "OK: project.godot found, main scene = $main"
 
       - name: Import project
         run: timeout 600 "$GODOT" --headless --path . --import
@@ -79,4 +95,3 @@ jobs:
             echo "::error::The test run found problems. Copy the SCRIPT ERROR lines from this step."
             exit 1
           fi
-          
