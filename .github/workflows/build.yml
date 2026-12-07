@@ -13,6 +13,33 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Find the game files
+        run: |
+          find_game() {
+            find . -name project.godot -print0 | while IFS= read -r -d '' f; do
+              d=$(dirname "$f")
+              if [ -f "$d/export_presets.cfg" ] && [ -f "$d/scripts/main.gd" ]; then echo "$d"; fi
+            done | head -n 1
+          }
+          dir=$(find_game)
+          if [ -z "$dir" ]; then
+            n=0
+            while IFS= read -r -d '' z; do
+              n=$((n + 1))
+              mkdir -p "unpacked/$n"
+              unzip -q -o "$z" -d "unpacked/$n"
+            done < <(find . -name '*.zip' -print0)
+            dir=$(find_game)
+          fi
+          if [ -z "$dir" ] || [ ! -d "$dir/sounds" ] || [ ! -d "$dir/textures" ]; then
+            echo "Files in this repository:"
+            find . -path ./.git -prune -o -type f -print | head -n 100
+            echo "::error::Game files are missing or incomplete. Upload CrimsonRiot-github.zip to the repository as it is, then run again."
+            exit 1
+          fi
+          echo "Game found in $dir"
+          echo "PROJECT=$(cd "$dir" && pwd)" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -31,32 +58,9 @@ jobs:
           godot=$(find "$RUNNER_TEMP/godot" -type f -name 'Godot_v*' | head -n 1)
           chmod +x "$godot"
           echo "GODOT=$godot" >> "$GITHUB_ENV"
-          echo "Using Godot binary: $godot"
-          "$godot" --headless --version
-
-      - name: Unpack project zip
-        run: |
-          if [ ! -f project.godot ] && [ -f CrimsonRiot-github.zip ]; then
-            echo "project.godot not in repo root, unpacking CrimsonRiot-github.zip"
-            unzip -qo CrimsonRiot-github.zip
-          fi
-
-      - name: Check project layout
-        run: |
-          echo "Repo root contains:"
-          ls -la
-          if [ ! -f project.godot ]; then
-            echo "::error::project.godot is not in the repo root. Upload the CONTENTS of the zip (not the zip itself, and not inside an extra folder) so project.godot sits next to .github/"
-            find . -name project.godot -not -path './.git/*' | head
-            exit 1
-          fi
-          grep -n "main_scene" project.godot || { echo "::error::project.godot has no run/main_scene line"; exit 1; }
-          main=$(sed -n 's/^run\/main_scene="res:\/\/\(.*\)"$/\1/p' project.godot)
-          test -f "$main" || { echo "::error::main scene '$main' is missing from the repo"; exit 1; }
-          echo "OK: project.godot found, main scene = $main"
 
       - name: Import project
-        run: timeout 600 "$GODOT" --headless --path . --import
+        run: timeout 600 "$GODOT" --headless --path "$PROJECT" --import
 
       - name: Set up Android signing and paths
         run: |
@@ -77,28 +81,29 @@ jobs:
 
       - name: Build Android APK and Windows game
         run: |
-          mkdir -p build/windows
-          touch build/.gdignore
-          timeout 600 "$GODOT" --headless --path . --export-debug "Android" build/CrimsonRiot.apk
-          timeout 600 "$GODOT" --headless --path . --export-release "Windows Desktop" build/windows/CrimsonRiot.exe
-          test -s build/CrimsonRiot.apk
-          test -s build/windows/CrimsonRiot.exe
+          mkdir -p "$PROJECT/build/windows"
+          touch "$PROJECT/build/.gdignore"
+          timeout 600 "$GODOT" --headless --path "$PROJECT" --export-debug "Android" "$PROJECT/build/CrimsonRiot.apk"
+          timeout 600 "$GODOT" --headless --path "$PROJECT" --export-release "Windows Desktop" "$PROJECT/build/windows/CrimsonRiot.exe"
+          test -s "$PROJECT/build/CrimsonRiot.apk"
+          test -s "$PROJECT/build/windows/CrimsonRiot.exe"
 
       - uses: actions/upload-artifact@v6
         with:
           name: CrimsonRiot-Android
-          path: build/CrimsonRiot.apk
+          path: ${{ env.PROJECT }}/build/CrimsonRiot.apk
 
       - uses: actions/upload-artifact@v6
         with:
           name: CrimsonRiot-Windows
-          path: build/windows/
+          path: ${{ env.PROJECT }}/build/windows/
 
       - name: Test-play every mode and report script errors
         run: |
-          timeout 600 "$GODOT" --headless --fixed-fps 60 --path . res://tools/smoke_test.tscn > smoke.log 2>&1 || true
+          timeout 600 "$GODOT" --headless --fixed-fps 60 --path "$PROJECT" res://tools/smoke_test.tscn > smoke.log 2>&1 || true
           cat smoke.log
           if grep -q "SCRIPT ERROR" smoke.log || ! grep -q "SMOKE TEST FINISHED" smoke.log; then
             echo "::error::The test run found problems. Copy the SCRIPT ERROR lines from this step."
             exit 1
           fi
+          
